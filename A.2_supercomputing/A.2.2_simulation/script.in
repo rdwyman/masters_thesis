@@ -1,0 +1,88 @@
+# initialization
+units metal
+boundary p p p
+atom_style atomic
+pair_style eam/alloy
+
+# atom definition
+read_data /path/to/compute/output/${PREFIX}/${NAME}/others/datafile.data
+pair_style eam/alloy
+pair_coeff * * ./ni1.set Ni Ni Ni Ni Ni
+neighbor 2 bin
+
+###########################################################################
+
+variable lat equal 3.52
+variable cnaparam equal 0.8536*v_lat
+
+###########################################################################
+# set up dump
+
+compute cna all cna/atom ${cnaparam}
+compute sv all slip/atom 0.01 ${lat}
+
+variable isdefect atom (c_cna==2||c_cna==3||c_cna==4||c_cna==5)
+group defect_atoms dynamic all var isdefect every 100
+
+dump dump_dislocations defect_atoms custom 100 /path/to/compute/output/${PREFIX}/${NAME}/dumps/dump.* id type x y z c_sv[1] c_sv[2] c_sv[3] c_cna
+
+###########################################################################
+# set up kill criteria
+
+variable ndefect equal count(defect_atoms)
+variable natoms equal count(all)
+
+variable stepNumber equal step
+
+###########################################################################
+# this computes the standoff stress for 5-10 Angstroms away from the GB
+
+region standoff_atoms_a5_region block $(63-10) $(63-5) INF INF INF INF
+group standoff_atoms_a5 region standoff_atoms_a5_region
+compute peratom_a5 standoff_atoms_a5 stress/atom NULL
+compute p_a5 standoff_atoms_a5 reduce sum c_peratom_a5[1] c_peratom_a5[2] c_peratom_a5[3] c_peratom_a5[4] c_peratom_a5[5] c_peratom_a5[6]
+compute vol_a5 standoff_atoms_a5 voronoi/atom
+compute v_a5 standoff_atoms_a5 reduce sum c_vol_a5[1]
+variable pxx_a5 equal 0.0001*c_p_a5[1]/c_v_a5
+variable pyy_a5 equal 0.0001*c_p_a5[2]/c_v_a5
+variable pzz_a5 equal 0.0001*c_p_a5[3]/c_v_a5
+variable pxy_a5 equal 0.0001*c_p_a5[4]/c_v_a5
+variable pxz_a5 equal 0.0001*c_p_a5[5]/c_v_a5
+variable pyz_a5 equal 0.0001*c_p_a5[6]/c_v_a5
+
+fix print_a5 all print 100 "$stepNumber $pxx_a5 $pyy_a5 $pzz_a5 $pxy_a5 $pxz_a5 $pyz_a5" file /path/to/compute/output/${PREFIX}/${NAME}/thermovals/thermovals.a.5 screen no title ""
+
+region standoff_atoms_b5_region block $(63+5) $(63+10) INF INF INF INF
+group standoff_atoms_b5 region standoff_atoms_b5_region
+compute peratom_b5 standoff_atoms_b5 stress/atom NULL
+compute p_b5 standoff_atoms_b5 reduce sum c_peratom_b5[1] c_peratom_b5[2] c_peratom_b5[3] c_peratom_b5[4] c_peratom_b5[5] c_peratom_b5[6]
+compute vol_b5 standoff_atoms_b5 voronoi/atom
+compute v_b5 standoff_atoms_b5 reduce sum c_vol_b5[1]
+variable pxx_b5 equal 0.0001*c_p_b5[1]/c_v_b5
+variable pyy_b5 equal 0.0001*c_p_b5[2]/c_v_b5
+variable pzz_b5 equal 0.0001*c_p_b5[3]/c_v_b5
+variable pxy_b5 equal 0.0001*c_p_b5[4]/c_v_b5
+variable pxz_b5 equal 0.0001*c_p_b5[5]/c_v_b5
+variable pyz_b5 equal 0.0001*c_p_b5[6]/c_v_b5
+
+fix print_b5 all print 100 "$stepNumber $pxx_b5 $pyy_b5 $pzz_b5 $pxy_b5 $pxz_b5 $pyz_b5" file /path/to/compute/output/${PREFIX}/${NAME}/thermovals/thermovals.b.5 screen no title ""
+
+###########################################################################
+
+compute mypress all pressure thermo_temp
+variable pxx equal -0.0001*c_mypress[1]
+variable pyy equal -0.0001*c_mypress[2]
+variable pzz equal -0.0001*c_mypress[3]
+variable pxy equal -0.0001*c_mypress[4]
+variable pxz equal -0.0001*c_mypress[5]
+variable pyz equal -0.0001*c_mypress[6]
+
+fix print_global all print 100 "$stepNumber $pxx $pyy $pzz $pxy $pxz $pyz" file /path/to/compute/output/${PREFIX}/${NAME}/thermovals/thermovals.global screen no title ""
+
+###########################################################################
+
+fix ensemble all npt temp 0.1 0.1 0.3 x 0 ${FORCE_X} 5 y 0 ${FORCE_Y} 5 z 0 ${FORCE_Z} 5 nreset 1
+
+# this will kill the simulation when 35% of atoms are in non FCC configurations. That will be well after the relevant GB dislocation nucleation event has occurred.
+variable nkill equal 0.35*v_natoms
+run 1000000 start 0 stop 1000000 every 1000 "if '${ndefect}>${nkill}' then 'quit'"
